@@ -913,7 +913,8 @@ export async function record(written: Script, dir: string, speak?: Speak, env: R
           }
         }
       }
-      log.end = now();
+      // A `wait-for` that already ran during a `goto`'s load takes no time in the video.
+      log.end = index <= loadedUntil ? log.start : now();
       steps.push(log);
     }
     running = undefined;
