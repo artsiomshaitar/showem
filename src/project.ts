@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { parseEnv } from "node:util";
 import { basename, dirname, join } from "node:path";
 import { SHOWEM_HOME } from "./deps.ts";
 
@@ -23,6 +25,11 @@ const CONFIG_TEMPLATE = `# Settings for every showem script in this project. A s
 #   provider: elevenlabs
 #   voice: JBFqnCBsd6RMkjVDRZzb
 #   api-key: \${{ env.ELEVENLABS_API_KEY }}
+
+# A bash script that puts the app's data back before every try and recording.
+# It runs in the folder that holds .showem/, with the variables from the .env files.
+# A NAME=value line it adds to the file $SHOWEM_ENV reaches scripts as \${{ env.NAME }}.
+# before: ./scripts/reset-demo-data.sh
 `;
 
 /** The nearest `.showem` folder from `dir` up, other than the one in the home folder. */
@@ -31,6 +38,23 @@ export function findProject(dir: string): string | undefined {
     const candidate = join(d, PROJECT_DIR);
     if (candidate !== SHOWEM_HOME && existsSync(candidate)) return candidate;
     if (dirname(d) === d) return undefined;
+  }
+}
+
+/**
+ * Runs the project's `before` script with bash, and returns its exit code, what it printed, and the variables it passed on:
+ * the `NAME=value` lines it wrote to the file `$SHOWEM_ENV` names.
+ */
+export async function runBefore({ command, cwd }: { command: string; cwd: string }, env: Record<string, string | undefined>) {
+  const dir = await mkdtemp(join(tmpdir(), "showem-env-"));
+  const file = join(dir, "env");
+  try {
+    await Bun.write(file, "");
+    const proc = Bun.spawn(["bash", "-c", command], { cwd, env: { ...env, SHOWEM_ENV: file }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { code, output: (stdout + stderr).trim(), vars: parseEnv(await Bun.file(file).text()) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }
 

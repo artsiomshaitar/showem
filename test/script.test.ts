@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkScript, DEFAULT_ZOOM, fillStep, hiddenSteps, outputOf, pausesOf, readingMs, recordingKey, resolveScript, screensOf, stepsKey, styleOf, zoomOf } from "../src/script.ts";
+import { checkScript, DEFAULT_ZOOM, envOf, fillStep, hiddenSteps, outputOf, pausesOf, readingMs, recordingKey, resolveScript, screensOf, stepsKey, styleOf, withEnv, zoomOf } from "../src/script.ts";
 import type { Script, Step } from "../src/types.ts";
 import { makeScript, VIEWPORT } from "./fixtures.ts";
 
@@ -216,6 +216,27 @@ test("fillStep fills saved values into every text field", () => {
   const step: Step = { action: "type", target: "#row-${id}", text: "Order ${id}", caption: "Open ${id}" };
   expect(fillStep(step, { id: "7" })).toEqual({ action: "type", target: "#row-7", text: "Order 7", caption: "Open 7" });
   expect(() => fillStep(step, {})).toThrow(/\$\{id\}/);
+});
+
+test("withEnv fills ${{ env.NAME }} into the starting URLs and steps, and leaves the rest as written", () => {
+  const script: Script = {
+    url: "${{ env.APP }}/orders?ticket=${{env.TICKET}}",
+    style: { background: "${{ env.APP }}.jpg" },
+    steps: [{ action: "type", target: "#pw-${id}", text: "${{ env.PASSWORD }}" }],
+  };
+  expect(envOf(script)).toEqual(["APP", "TICKET", "PASSWORD"]);
+  const filled = withEnv(script, { APP: "http://x", TICKET: "t1", PASSWORD: "hunter2" });
+  expect(filled).toEqual({ url: "http://x/orders?ticket=t1", style: { background: "${{ env.APP }}.jpg" }, steps: [{ action: "type", target: "#pw-${id}", text: "hunter2" }] });
+  expect(resolveScript(script, "/demo/a.yaml").script.url).toBe(script.url!);
+});
+
+test("${{ env.NAME }} can't be in a caption or inside a file path", () => {
+  const steps: Step[] = [{ action: "wait", ms: 1, caption: "Hi ${{ env.NAME }}" }];
+  expect(checkScript({ url: "pages/${{ env.PAGE }}.html", steps })).toEqual([
+    { message: expect.stringContaining("must be a full address") },
+    { step: 0, message: expect.stringContaining("a caption can't use") },
+  ]);
+  expect(checkScript({ url: "${{ env.APP }}/x", steps: [] })).toEqual([]);
 });
 
 test("a value not filled in yet counts as three words of reading time", () => {

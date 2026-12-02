@@ -15,7 +15,7 @@ export const CAPTION_FADE_MS = 180;
 const MENU_FADE_IN_MS = 120;
 const MENU_FADE_OUT_MS = 100;
 const IOS_MENU_GROW_MS = 200;
-const UI_FONT = `"SF Pro Text", "Helvetica Neue", Arial, sans-serif`;
+export const UI_FONT = `"SF Pro Text", "Helvetica Neue", Arial, sans-serif`;
 const CAPTION_FONT = `"SF Pro Display", "Helvetica Neue", Arial, sans-serif`;
 
 export function roundedBox(ctx: SKRSContext2D, box: Box, radius: number) {

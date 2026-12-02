@@ -2,7 +2,7 @@ import { center, clamp, keepInside, lerp } from "./geometry.ts";
 import { captionBox } from "./draw.ts";
 import { captionSize, type Layout } from "./layout.ts";
 import type { Caption } from "./plan.ts";
-import { DEFAULT_ZOOM, fillVars, zoomOf } from "./script.ts";
+import { DEFAULT_ZOOM, fillEnv, fillVars, zoomOf } from "./script.ts";
 import { itemAt } from "./timeline.ts";
 import type { Box, Point, Recording, Sample, Script, Size } from "./types.ts";
 
@@ -110,7 +110,7 @@ function buildShots(script: Script, rec: Recording, screen: string, layout: Layo
     return [{
       scale: shotBox ? fitScale(zoom.scale, shotBox, layout) : zoom.scale,
       point: shotBox ? center(shotBox) : point,
-      focus: log.caret && step.action === "type" ? wordFocus(log.caret, fillVars(step.text, rec.vars)) : undefined,
+      focus: log.caret && step.action === "type" ? wordFocus(log.caret, fillVars(fillEnv(step.text, rec.env ?? {}), rec.vars)) : undefined,
       bounds: log.inputBox,
       on: Math.max(actionAt - LEAD_MS, cuts.findLast((t) => t <= actionAt) ?? -Infinity),
       start: log.start,

@@ -14,7 +14,7 @@ const MAX_BLUR_TAPS = 10;
 const BLUR_PX_PER_TAP = 3;
 const SOURCE_CACHE_SIZE = 4;
 /** Below this camera movement during the shutter (canvas pixels), motion blur only blends the pointer. */
-const STILL_CAMERA_PX = 0.5;
+export const STILL_CAMERA_PX = 0.5;
 /** Room around the pointer's tip for its shape and shadow, in cursor sizes (page pixels at size 1). */
 const POINTER_MARGIN = 40;
 
@@ -83,17 +83,19 @@ function edgeColors(): (img: Image) => { top: string; bottom: string } {
   };
 }
 
+/** How far the picture moves when the camera goes from `before` to `cam`, in canvas pixels. */
+export const cameraMoved = (layout: Layout, cam: Camera, before: Camera) =>
+  Math.abs(Math.log(cam.scale / before.scale)) * layout.page.width +
+  Math.hypot(cam.cx - before.cx, cam.cy - before.cy) * layout.page.width * cam.scale +
+  Math.abs(cam.lift - before.lift);
+
 /** How many sub-frames to blend for motion blur at `t` (more when the camera or cursor moves further during the shutter), and how far the camera moved, in canvas pixels. */
 function blurTaps(plan: ScreenPlan, layout: Layout, t: number, shutterMs: number, maxTaps: number) {
   if (maxTaps <= 1 || plan.isTyping(t)) return { taps: 1, cameraPx: 0 };
   const cam = plan.camera(t);
-  const before = plan.camera(t - shutterMs);
   const a = plan.cursor(t);
   const b = plan.cursor(t - shutterMs);
-  const cameraPx =
-    Math.abs(Math.log(cam.scale / before.scale)) * layout.page.width +
-    Math.hypot(cam.cx - before.cx, cam.cy - before.cy) * layout.page.width * cam.scale +
-    Math.abs(cam.lift - before.lift);
+  const cameraPx = cameraMoved(layout, cam, plan.camera(t - shutterMs));
   const cursorPx = plan.touch ? 0 : Math.hypot(a.x - b.x, a.y - b.y) * layout.fit * cam.scale;
   return { taps: Math.min(maxTaps, Math.max(1, Math.ceil(Math.max(cameraPx, cursorPx) / BLUR_PX_PER_TAP))), cameraPx };
 }
@@ -117,10 +119,22 @@ type Change = Exclude<Scene, { screen: string }>;
 
 /** Draws output frames `from`..`to` (exclusive) and encodes them to `outPath`. */
 export async function renderFrames(job: FrameJob, onFrame?: () => void) {
-  const { script, rec } = job;
+  const { fps, bitrate } = outputOf(job.script);
+  const frames = await frameDrawer(job.script, job.rec, job.dir);
+  const encoder = startEncoder(job.outPath, frames, fps, bitrate);
+  for (let i = job.from; i < job.to; i++) {
+    const ctx = (await frames.draw(i)).getContext("2d");
+    await encoder.write(ctx.getImageData(0, 0, frames.width, frames.height).data);
+    onFrame?.();
+  }
+  await encoder.close();
+}
+
+/** Draws output frame `i` of the video on demand. Every call draws on the same canvas. */
+export async function frameDrawer(script: Script, rec: Recording, dir: string) {
   const plan = planOf(script, rec);
   const style = styleOf(script);
-  const { fps, bitrate } = outputOf(script);
+  const { fps } = outputOf(script);
   const edges = edgeColors();
   const anyLayout = plan.screens[rec.firstScreen]!.layout;
   const { width, height } = anyLayout;
@@ -131,10 +145,10 @@ export async function renderFrames(job: FrameJob, onFrame?: () => void) {
     const screenRec = rec.screens[name]!;
     const shadow = drawShadow(screenPlan.layout, style.shadow, detail);
     const menus = rec.steps.flatMap((log) => (log.screen === name && log.menu ? [log.menu] : []));
-    screens.set(name, { ...screenPlan, rec: screenRec, shadow, backdrop: drawBackdrop(background, shadow, detail), source: sourceFrames(screenRec, job.dir), menus });
+    screens.set(name, { ...screenPlan, rec: screenRec, shadow, backdrop: drawBackdrop(background, shadow, detail), source: sourceFrames(screenRec, dir), menus });
   }
   const screenOf = (name: string) => screens.get(name)!;
-  const fontSize = captionSize(job.script);
+  const fontSize = captionSize(script);
 
   /**
    * Draws one screen through its camera. `dx` moves the window sideways (canvas pixels), leaving the background out.
@@ -279,7 +293,6 @@ export async function renderFrames(job: FrameJob, onFrame?: () => void) {
   const sceneCtx = scene.getContext("2d");
   const patch = createCanvas(width, height);
   const patchCtx = patch.getContext("2d");
-  const encoder = startEncoder(job.outPath, anyLayout, fps, bitrate);
   const frameMs = 1000 / fps;
   const shutterMs = style.motionBlur * frameMs * 2;
   const maxTaps = 1 + Math.round(style.motionBlur * (MAX_BLUR_TAPS - 1));
@@ -306,7 +319,7 @@ export async function renderFrames(job: FrameJob, onFrame?: () => void) {
     outCtx.putImageData(averagePixels(sum, taps, averageFrame), 0, 0);
   }
 
-  for (let i = job.from; i < job.to; i++) {
+  async function draw(i: number) {
     const t = i * frameMs;
     const now = plan.scene(t);
     if ("screen" in now) {
@@ -334,8 +347,8 @@ export async function renderFrames(job: FrameJob, onFrame?: () => void) {
     }
     const caption = plan.captions.find((c) => t >= c.start && t < c.end);
     if (caption) drawCaption(outCtx, anyLayout, caption, t, fontSize);
-    await encoder.write(outCtx.getImageData(0, 0, width, height).data);
-    onFrame?.();
+    return out;
   }
-  await encoder.close();
+
+  return { width, height, draw };
 }

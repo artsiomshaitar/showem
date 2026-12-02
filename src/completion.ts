@@ -5,7 +5,7 @@ export type Shell = (typeof SHELLS)[number];
 export const isShell = (value: string | undefined): value is Shell => SHELLS.includes(value as Shell);
 
 /** Commands that take a script and `--out`. `check` takes a script only. */
-const OUT_COMMANDS = ["try", "run", "record", "render"];
+const OUT_COMMANDS = ["try", "inspect", "run", "record", "render"];
 
 /** The shell script that completes showem's commands, `docs` actions, script files and `--out`. */
 export function completion(shell: Shell, commands: readonly string[]): string {

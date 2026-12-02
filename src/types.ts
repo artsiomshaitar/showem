@@ -37,7 +37,7 @@ export type Step = StepBase &
     | { action: "zoom-out" }
     | { action: "press"; key: string }
     | ({ action: "scroll" } & ({ y: number } | { target: string }))
-    | { action: "wait-for"; target: string }
+    | { action: "wait-for"; target: string; timeoutMs?: number }
     | { action: "wait"; ms: number }
     | { action: "pause-recording" }
     | { action: "resume-recording" }
@@ -175,6 +175,8 @@ export interface Recording {
   switches: Switch[];
   steps: StepLog[];
   vars: Record<string, string>;
+  /** The `${{ env.NAME }}` values typed on camera, every letter as an x: the camera follows the words, and the values stay out of the file. */
+  env?: Record<string, string>;
   stalls?: Stall[];
   voice?: VoiceClip[];
 }
