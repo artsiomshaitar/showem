@@ -9,6 +9,11 @@ export const DEFAULT_VIEWPORT: Size = { width: 1440, height: 900 };
 export const DEFAULT_FRAME: FrameKind = "browser-safari";
 const SINGLE_SCREEN = "main";
 const VAR = /\$\{(\w+)\}/g;
+/** `${{ env.NAME }}`, GitHub Actions style. */
+export const ENV_REF = /\$\{\{\s*env\.(\w+)\s*\}\}/;
+const ENV = new RegExp(ENV_REF, "g");
+/** A URL that isn't a file path: it has a scheme, or starts with a variable that holds the address. */
+const FULL_URL = /^([a-z][a-z0-9+.-]*:|\$\{\{)/i;
 /** Step options that only change how the video looks, not what the browser does. */
 const VISUAL_OPTIONS = ["caption", "zoom", "scale", "transition"] as const;
 
@@ -41,6 +46,26 @@ export function fillVars(text: string, vars: Readonly<Record<string, string>>) {
   });
 }
 
+/** The variables `value` names with `${{ env.NAME }}`, anywhere in it. */
+export const envNames = (value: unknown) => [...new Set([...JSON.stringify(value ?? "").matchAll(ENV)].map((m) => m[1]!))];
+
+/** Replaces each `${{ env.NAME }}` in `text` with its value. */
+export const fillEnv = (text: string, env: Readonly<Record<string, string | undefined>>) => text.replace(ENV, (_, name: string) => env[name] ?? "");
+
+/** The parts of a script the browser gets, where `${{ env.NAME }}` works: the starting URLs and the steps. */
+const envParts = ({ url, screens, steps }: Script) => ({ url, screens, steps });
+
+/** The variables a script uses. */
+export const envOf = (script: Script) => envNames(envParts(script));
+
+/**
+ * The script for the browser, with `${{ env.NAME }}` filled in. The script as written is the one that's kept and compared
+ * (`recordingKey`), so a value that changes every run, like a sign-in token, doesn't ask for a new recording.
+ */
+export function withEnv(script: Script, env: Readonly<Record<string, string | undefined>>): Script {
+  return { ...script, ...JSON.parse(JSON.stringify(envParts(script)), (_, value) => (typeof value === "string" ? fillEnv(value, env) : value)) };
+}
+
 /** The step with `${name}` filled in, in every text field. */
 export function fillStep(step: Step, vars: Readonly<Record<string, string>>): Step {
   return JSON.parse(JSON.stringify(step), (key, value) => (typeof value === "string" && key !== "action" ? fillVars(value, vars) : value));
@@ -58,6 +83,9 @@ export function checkScript(script: Script): Problem[] {
   if (!script.screens && !script.url) problems.push({ message: "the script needs `url` (one page) or `screens`" });
   if (script.screens && !Object.keys(script.screens).length) problems.push({ message: "`screens` is empty. Add at least one screen, or use `url` instead" });
   const screens = Object.keys(script.screens ?? {});
+  for (const { url } of Object.values(script.screens ?? { main: { url: script.url ?? "" } })) {
+    if (envNames(url).length && !FULL_URL.test(url)) problems.push({ message: `"${url}" must be a full address to use \${{ env.NAME }}, like http://localhost:3000/${url}, or start with the variable` });
+  }
   const saved = new Set<string>();
   const frames = Object.fromEntries(Object.entries(screensOf(script)).map(([name, s]) => [name, s.frame]));
   let screen = Object.keys(frames)[0];
@@ -78,6 +106,7 @@ export function checkScript(script: Script): Problem[] {
       if (name && !saved.has(name)) add(`"\${${name}}" is used before it's saved. Add a \`save\` step with \`as: ${name}\` before this step`);
     }
     if (step.action === "save") saved.add(step.as);
+    if (step.caption && envNames(step.caption).length) add("a caption can't use `${{ env.NAME }}`: captions are drawn when rendering, which doesn't read variables. Write the text itself");
   });
   if (pausedAt !== undefined) {
     problems.push({ step: pausedAt, message: "pause-recording is never resumed. Add `- action: resume-recording` where the video should continue" });
@@ -181,7 +210,7 @@ export function zoomOf(script: Script, step: Step): ZoomSpec | undefined {
 }
 
 function resolveUrl(url: string, baseDir: string) {
-  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : pathToFileURL(resolve(baseDir, url)).href;
+  return FULL_URL.test(url) ? url : pathToFileURL(resolve(baseDir, url)).href;
 }
 
 /**

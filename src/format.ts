@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Node } from "yaml";
 import { bool, check, describe, didYouMean, isObject, jsonSchema, list, num, object, oneOf, text, type Issue, type Path, type Schema } from "./schema.ts";
 import { CONFIG_FILE, findProject, GLOBAL_CONFIG } from "./project.ts";
-import { checkScript, resolveScript } from "./script.ts";
+import { checkScript, ENV_REF, resolveScript } from "./script.ts";
 import { FRAMES, TRANSITIONS, type Script, type Step } from "./types.ts";
 
 const target = text("The element, as a Playwright selector: `text=Save`, `#id`, `button:has-text(\"Save\")`, `[data-testid=x]`. Quote selectors that start with #.");
@@ -28,7 +28,7 @@ export interface ActionSpec {
 
 export const ACTIONS: Record<Step["action"], ActionSpec> = {
   goto: {
-    doc: "Open a URL.",
+    doc: "Open a URL. The page load isn't filmed: the video cuts from the old page to the loaded one. For anything that appears after the page loads (data, a spinner going away), put a `wait-for` right after the `goto`: the cut waits for it too.",
     fields: { url: text("A full URL, or a path relative to the current page.") },
     required: ["url"],
     example: "- action: goto\n  url: /settings",
@@ -86,9 +86,9 @@ export const ACTIONS: Record<Step["action"], ActionSpec> = {
   },
   "wait-for": {
     doc: "Wait until an element is visible. Use it after anything that loads.",
-    fields: { target: text("The element to wait for, as a Playwright selector.") },
+    fields: { target: text("The element to wait for, as a Playwright selector."), "timeout-ms": num("How long to wait before the step fails. Raise it for something slow, like a report that takes a while. Default: 10000.", { min: 1 }) },
     required: ["target"],
-    example: "- action: wait-for\n  target: text=Saved",
+    example: "- action: wait-for\n  target: text=Saved\n\n- action: wait-for\n  target: text=Report ready\n  timeout-ms: 60000",
   },
   wait: {
     doc: "Wait, so the viewer can take in what is on screen.",
@@ -208,12 +208,10 @@ export const CONFIG = object({
     ["voice"],
     "Narration read aloud over the video.",
   ),
+  before: text("A bash script that runs before every `try`, `inspect`, `run` and `record`, to put the app's data back the way the demo expects: `./scripts/reset-demo.sh`, or several lines. It runs in the project's folder (the one with `.showem/`), with the variables from `.showem/.env` and the project's `.env`. A `NAME=value` line it adds to the file `$SHOWEM_ENV` names reaches scripts as `${{ env.NAME }}`. If it fails, showem stops before opening the browser. Only in a project's config, not in ~/.showem's."),
 });
 
 export type Config = Omit<Script, "url" | "screens" | "steps">;
-
-/** `${{ env.NAME }}`, GitHub Actions style. */
-const ENV_REF = /^\$\{\{\s*env\.(\w+)\s*\}\}$/;
 
 export const fieldsOf = (name: string, spec: ActionSpec) => object({ action: oneOf([name]), ...spec.fields, ...(spec.fields && { caption }) }, ["action", ...(spec.required ?? [])]);
 
@@ -297,18 +295,22 @@ export function parseScript(source: string, name: string): { script: Script; pro
   return { script: value, ...rest };
 }
 
-/** Reads a `config.yaml` and checks it. An empty one, or one with only comments, sets nothing. `env` looks up the variable the API key is in; without it, the key isn't looked up. */
-export function parseConfig(source: string, name: string, env?: (name: string) => string | undefined): { config: Config; apiKey?: string; problems: string[] } {
-  const { value, problems } = parseYaml(source, name, (raw) => readConfig(raw, env), { config: {} });
+/**
+ * Reads a `config.yaml` and checks it. An empty one, or one with only comments, sets nothing. `env` looks up the variable the API key is in; without it, the key isn't looked up.
+ * `global` is for `~/.showem/config.yaml`, which can't have `before`.
+ */
+export function parseConfig(source: string, name: string, env?: (name: string) => string | undefined, global = false): { config: Config; apiKey?: string; before?: string; problems: string[] } {
+  const { value, problems } = parseYaml(source, name, (raw) => readConfig(raw, env, global), { config: {} });
   return { ...value, problems };
 }
 
-/** The API key is kept apart from the config, so it never ends up in files the config is written to. */
-function readConfig(raw: unknown, env: ((name: string) => string | undefined) | undefined): { value: { config: Config; apiKey?: string }; issues: Issue[] } {
+/** The API key and `before` are kept apart from the config, so they never end up in the script or files the config is written to. */
+function readConfig(raw: unknown, env: ((name: string) => string | undefined) | undefined, global: boolean): { value: { config: Config; apiKey?: string; before?: string }; issues: Issue[] } {
   const issues: Issue[] = [];
   if (raw === null) return { value: { config: {} }, issues };
   if (!isObject(raw)) return { value: { config: {} }, issues: [{ path: [], message: `the config must be a group of fields, not ${describe(raw)}` }] };
-  const { $schema: _, ...config } = (check(CONFIG, raw, [], issues) ?? {}) as Config & { $schema?: string };
+  const { $schema: _, before, ...config } = (check(CONFIG, raw, [], issues) ?? {}) as Config & { $schema?: string; before?: string };
+  if (global && before !== undefined) issues.push({ path: ["before"], message: `"before" only works in a project's .showem/config.yaml, so it doesn't run for every project. Move it there` });
   const voice = config.voice;
   if (voice) {
     const { provider } = voice;
@@ -319,15 +321,15 @@ function readConfig(raw: unknown, env: ((name: string) => string | undefined) | 
     if (provider === "elevenlabs" && voice.instructions) issues.push({ path: ["voice", "instructions"], message: `"instructions" doesn't work with elevenlabs. Use [audio tags] in captions instead` });
   }
   const ref = voice?.apiKey;
-  if (ref === undefined) return { value: { config }, issues };
+  if (ref === undefined) return { value: { config, before }, issues };
   const path = ["voice", "api-key"];
-  const variable = ref.match(ENV_REF)?.[1];
+  const variable = ref.match(new RegExp(`^${ENV_REF.source}$`))?.[1];
   // The value isn't repeated in the message, in case it's a key.
   if (!variable) issues.push({ path, message: `"api-key" must name a variable, like \${{ env.ELEVENLABS_API_KEY }}, with the key in .showem/.env. Don't put the key itself in the config` });
-  if (!variable || !env) return { value: { config }, issues };
+  if (!variable || !env) return { value: { config, before }, issues };
   const apiKey = env(variable);
   if (!apiKey) issues.push({ path, message: `${variable} isn't set. Add it to .showem/.env or the environment` });
-  return { value: { config, apiKey: apiKey || undefined }, issues };
+  return { value: { config, apiKey: apiKey || undefined, before }, issues };
 }
 
 function parseYaml<T>(source: string, name: string, read: (raw: unknown) => { value: T; issues: Issue[] }, empty: T) {
@@ -378,20 +380,23 @@ function stepName(raw: unknown) {
  * Reads a script from a file, or from stdin when `arg` is `-`. Relative paths in a script from stdin resolve from the current folder.
  * The script's fields win over the project's `.showem/config.yaml`, which wins over `~/.showem/config.yaml`.
  * With `needKey`, a voice's API key has to be set; only recording uses it.
+ * `before` is the project config's script, with the folder it runs in. `env` is the environment over the `.env` files.
  */
 export async function loadScript(arg: string, needKey = false) {
   const stdin = arg === "-";
   const path = stdin ? join(process.cwd(), "showem.yaml") : resolve(arg);
   const project = findProject(dirname(path));
   const env = needKey ? await readEnv(project) : undefined;
-  const configs = await Promise.all([GLOBAL_CONFIG, project && join(project, CONFIG_FILE)].map((p) => loadConfig(p, env)));
+  const configs = await Promise.all([GLOBAL_CONFIG, project && join(project, CONFIG_FILE)].map((p) => loadConfig(p, env, p === GLOBAL_CONFIG)));
   const configProblems = configs.flatMap((c) => c.problems);
   if (configProblems.length) return { problems: configProblems };
   const source = stdin ? await Bun.stdin.text() : await Bun.file(path).text();
   const { script, problems, stepAt } = parseScript(source, stdin ? "<stdin>" : arg);
   if (problems.length) return { problems };
   const combined = combine(configs, script);
-  return { problems, stepAt, apiKey: combined.apiKey, ...resolveScript(combined.script, path, project && join(project, "videos")) };
+  const command = configs[1]!.before;
+  const before = project && command !== undefined ? { command, cwd: dirname(project) } : undefined;
+  return { problems, stepAt, apiKey: combined.apiKey, before, env: { ...(await envFiles(project)), ...withValue(process.env) }, ...resolveScript(combined.script, path, project && join(project, "videos")) };
 }
 
 /**
@@ -403,9 +408,9 @@ export function combine(configs: readonly { config: Config; apiKey?: string }[],
   return { script: merged, apiKey: configs.findLast((c) => c.config.voice)?.apiKey };
 }
 
-async function loadConfig(path: string | undefined, env: ((name: string) => string | undefined) | undefined): Promise<{ config: Config; apiKey?: string; problems: string[] }> {
+async function loadConfig(path: string | undefined, env: ((name: string) => string | undefined) | undefined, global: boolean): Promise<{ config: Config; apiKey?: string; before?: string; problems: string[] }> {
   if (!path || !existsSync(path)) return { config: {}, problems: [] };
-  const loaded = parseConfig(await Bun.file(path).text(), relative(process.cwd(), path), env);
+  const loaded = parseConfig(await Bun.file(path).text(), relative(process.cwd(), path), env, global);
   const background = loaded.config.style?.background;
   if (background && !isAbsolute(background)) loaded.config.style!.background = resolve(dirname(path), background);
   return loaded;
@@ -413,10 +418,19 @@ async function loadConfig(path: string | undefined, env: ((name: string) => stri
 
 /** Looks a variable up in the environment, then in `.showem/.env`, then in the `.env` next to `.showem/`. */
 async function readEnv(project: string | undefined) {
-  const files = project ? [join(project, ".env"), join(dirname(project), ".env")] : [];
-  const vars = await Promise.all(files.map(async (file) => (existsSync(file) ? parseEnv(await Bun.file(file).text()) : {})));
-  return (name: string) => process.env[name] || vars.map((v) => v[name]).find(Boolean);
+  const vars = await envFiles(project);
+  return (name: string) => process.env[name] || vars[name];
 }
+
+/** The variables in the `.env` next to `.showem/` and in `.showem/.env`, which wins. */
+async function envFiles(project: string | undefined): Promise<Record<string, string | undefined>> {
+  const files = project ? [join(dirname(project), ".env"), join(project, ".env")] : [];
+  const vars = await Promise.all(files.map(async (file) => (existsSync(file) ? withValue(parseEnv(await Bun.file(file).text())) : {})));
+  return Object.assign({}, ...vars);
+}
+
+/** Without the empty variables, so `NAME=` in one place doesn't hide a value set in another. */
+const withValue = (vars: Record<string, string | undefined>) => Object.fromEntries(Object.entries(vars).filter(([, value]) => value));
 
 /** `over`'s fields replace `base`'s, and groups of fields merge field by field, except `voice`. */
 function merge(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {

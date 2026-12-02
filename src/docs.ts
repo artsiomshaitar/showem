@@ -59,6 +59,7 @@ const indent = (text: string) => text.replace(/^(?=.)/gm, "  ");
 
 const STEPS = `Each step is a list item that starts with \`action:\`. Its other fields go on the lines below, lined up with \`action:\`.
 Every step except pause-recording and resume-recording can have a \`caption\`. Any text can use \`\${name}\` for a value stored earlier by \`save\`.
+A starting \`url\` and any step text except a caption can use \`\${{ env.NAME }}\` for a value from outside the script (a password, a sign-in token): from the environment, \`.showem/.env\`, or the config's \`before\`.
 Write one field per line and put a blank line between steps.`;
 
 const EXAMPLE = `url: http://localhost:3000

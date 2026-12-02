@@ -214,7 +214,7 @@
               "url"
             ],
             "additionalProperties": false,
-            "description": "Open a URL."
+            "description": "Open a URL. The page load isn't filmed: the video cuts from the old page to the loaded one. For anything that appears after the page loads (data, a spinner going away), put a `wait-for` right after the `goto`: the cut waits for it too."
           },
           {
             "type": "object",
@@ -549,6 +549,11 @@
               "target": {
                 "type": "string",
                 "description": "The element to wait for, as a Playwright selector."
+              },
+              "timeout-ms": {
+                "type": "number",
+                "minimum": 1,
+                "description": "How long to wait before the step fails. Raise it for something slow, like a report that takes a while. Default: 10000."
               },
               "caption": {
                 "type": "string",

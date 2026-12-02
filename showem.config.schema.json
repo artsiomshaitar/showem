@@ -186,6 +186,10 @@
       ],
       "additionalProperties": false,
       "description": "Narration read aloud over the video."
+    },
+    "before": {
+      "type": "string",
+      "description": "A bash script that runs before every `try`, `inspect`, `run` and `record`, to put the app's data back the way the demo expects: `./scripts/reset-demo.sh`, or several lines. It runs in the project's folder (the one with `.showem/`), with the variables from `.showem/.env` and the project's `.env`. A `NAME=value` line it adds to the file `$SHOWEM_ENV` names reaches scripts as `${{ env.NAME }}`. If it fails, showem stops before opening the browser. Only in a project's config, not in ~/.showem's."
     }
   },
   "additionalProperties": false

@@ -1,7 +1,8 @@
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ensureTool } from "./deps.ts";
-import { addAudio, concatVideos, expectSuccess } from "./ffmpeg.ts";
+import type { Subprocess } from "bun";
+import { addAudio, concatVideos } from "./ffmpeg.ts";
 import type { FrameJob } from "./frames.ts";
 import { assertRecordingMatches } from "./plan.ts";
 import { RENDER_WORKER_COMMAND } from "./render-worker.ts";
@@ -9,6 +10,8 @@ import { outputOf } from "./script.ts";
 import type { Recording, Script } from "./types.ts";
 
 const MIN_FRAMES_PER_WORKER = 60;
+/** A worker's pipe to ffmpeg sometimes breaks when the machine is busy. The same frames render fine on the next go. */
+const WORKER_ATTEMPTS = 3;
 
 /** A compiled binary has no source files on disk, so it runs itself with a hidden command instead. */
 const isCompiled = import.meta.dir.startsWith("/$bunfs/");
@@ -40,22 +43,30 @@ export async function render(script: Script, rec: Recording, dir: string, outPat
   await mkdir(dirname(outPath), { recursive: true });
 
   const jobs: FrameJob[] = ranges.map(([from, to], k) => ({ script, rec, dir, from, to, outPath: join(partsDir, `${k}.mp4`) }));
-  const workers = await Promise.all(jobs.map(async (job, k) => {
-    const jobPath = join(partsDir, `${k}.json`);
-    await Bun.write(jobPath, JSON.stringify(job));
-    return Bun.spawn([...workerCommand, jobPath], { stdout: "pipe", stderr: "inherit" });
-  }));
-
-  let done = 0;
+  const done = jobs.map(() => 0);
+  const workers = new Set<Subprocess>();
+  let stopped = false;
   try {
-    await Promise.all(workers.map(async (proc, k) => {
-      for await (const chunk of proc.stdout) {
-        done += chunk.length;
-        onProgress?.(done, total);
+    await Promise.all(jobs.map(async (job, k) => {
+      const jobPath = join(partsDir, `${k}.json`);
+      await Bun.write(jobPath, JSON.stringify(job));
+      for (let attempt = 1; ; attempt++) {
+        done[k] = 0;
+        const proc = Bun.spawn([...workerCommand, jobPath], { stdout: "pipe", stderr: "inherit" });
+        workers.add(proc);
+        for await (const chunk of proc.stdout) {
+          done[k]! += chunk.length;
+          onProgress?.(done.reduce((sum, n) => sum + n, 0), total);
+        }
+        const code = await proc.exited;
+        workers.delete(proc);
+        if (code === 0 || stopped) return;
+        if (attempt === WORKER_ATTEMPTS) throw new Error(`Render worker ${k} exited with code ${code}, ${WORKER_ATTEMPTS} times in a row`);
+        console.error(`Render worker ${k} stopped early, rendering its part again`);
       }
-      await expectSuccess(proc, `Render worker ${k}`);
     }));
   } catch (err) {
+    stopped = true;
     for (const proc of workers) proc.kill();
     throw err;
   }

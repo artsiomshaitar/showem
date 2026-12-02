@@ -89,11 +89,34 @@ test("a script uses the project's config, and its own fields win", async () => {
 test("a config can't set what only a script can, and its problems name the file", () => {
   const { problems } = parseConfig("url: http://x\noutput:\n  path: a.mp4\n  fps: fast\n", ".showem/config.yaml");
   expect(problems).toEqual([
-    '.showem/config.yaml:1: unknown field "url". Use one of: $schema, viewport, device-scale-factor, zoom, zoom-hold-ms, style, output, voice',
+    '.showem/config.yaml:1: unknown field "url". Use one of: $schema, viewport, device-scale-factor, zoom, zoom-hold-ms, style, output, voice, before',
     '.showem/config.yaml:3: unknown field "path". Use one of: width, height, fps, bitrate',
     '.showem/config.yaml:4: "fps" must be a number, not "fast"',
     "3 errors",
   ]);
+});
+
+test("before is a bash script kept out of the config, and only a project's config can have it", () => {
+  const { config, before, problems } = parseConfig("zoom: 2\nbefore: |\n  ./reset.sh\n  curl -s localhost\n", ".showem/config.yaml");
+  expect(problems).toEqual([]);
+  expect(before).toBe("./reset.sh\ncurl -s localhost\n");
+  expect(config).toEqual({ zoom: 2 });
+  expect(parseConfig("before: 3\n", ".showem/config.yaml").problems).toEqual(['.showem/config.yaml:1: "before" must be text, not 3. Put quotes around it: "3"', "1 error"]);
+  expect(parseConfig("zoom: 2\nbefore: ./reset.sh\n", "~/.showem/config.yaml", undefined, true).problems).toEqual([`~/.showem/config.yaml:2: "before" only works in a project's .showem/config.yaml, so it doesn't run for every project. Move it there`, "1 error"]);
+});
+
+test("loadScript gives before the project's folder, and nothing outside a project", async () => {
+  await Bun.write(join(dir, ".showem/config.yaml"), "before: ./reset.sh\n");
+  await Bun.write(join(dir, ".showem/.env"), "SHOWEM_TEST_SEED=\n");
+  await Bun.write(join(dir, ".env"), "SHOWEM_TEST_SEED=1\n");
+  await Bun.write(join(dir, "demos/a.yaml"), "url: http://x\nsteps: []\n");
+  const loaded = await loadScript(join(dir, "demos/a.yaml"));
+  expect("before" in loaded && loaded.before).toEqual({ command: "./reset.sh", cwd: dir });
+  expect("env" in loaded && loaded.env).toMatchObject({ SHOWEM_TEST_SEED: "1" });
+  expect(JSON.stringify("script" in loaded && loaded.script)).not.toContain("reset");
+  await rm(join(dir, ".showem"), { recursive: true });
+  const outside = await loadScript(join(dir, "demos/a.yaml"));
+  expect("script" in outside && outside.before).toBeUndefined();
 });
 
 test("outside a project, the video goes next to the script", async () => {

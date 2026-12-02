@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { chromium, devices, type Browser, type Locator, type Page } from "playwright-core";
 import { caretOf, MIRRORED_STYLES } from "./caret.ts";
 import { ensureTool } from "./deps.ts";
+import { diagnose } from "./inspect.ts";
 import { TAP_LEAD_MS } from "./device.ts";
 import { center, clamp, lerp, union } from "./geometry.ts";
 import { menuLayout, rowBox } from "./menu.ts";
 import { cursorPath, easeInOutCubic, TRANSITION_MS, travelMs } from "./motion.ts";
-import { fillStep, hiddenSteps, isPhone, NOTICE_MS, pausesOf, readingMs, recordingKey, screensOf, styleOf, type Pause } from "./script.ts";
+import { envNames, fillStep, hiddenSteps, isPhone, NOTICE_MS, pausesOf, readingMs, recordingKey, screensOf, styleOf, withEnv, type Pause } from "./script.ts";
 import type { Box, Frame, Point, Recording, Sample, Script, ScreenRecording, Size, Stall, Step, StepLog, Switch, VoiceClip } from "./types.ts";
 import type { Around, Clip, Speak } from "./voice.ts";
 
@@ -34,6 +35,10 @@ const OFF_CAMERA_DRAG_MS = 100;
 /** Quiet time around a switch: the result of the last step stays on screen before, and the next step waits after. */
 const BEFORE_SWITCH_MS = 500;
 const AFTER_SWITCH_MS = 600;
+/** How long a step waits for its element, recording or trying, so a script that passes `try` behaves the same in `run`. */
+export const STEP_TIMEOUT_MS = 10_000;
+/** How long a page gets to load: a dev server can take a while to build a page the first time. */
+const LOAD_TIMEOUT_MS = 30_000;
 const SAVE_TIMEOUT_MS = 5000;
 /** The longest wait for a smooth scroll to a target to finish. */
 const SCROLL_TO_TIMEOUT_MS = 3000;
@@ -428,7 +433,7 @@ export class Director {
         await page.keyboard.press(step.key);
         break;
       case "wait-for":
-        await page.locator(step.target).first().waitFor({ state: "visible" });
+        await page.locator(step.target).first().waitFor({ state: "visible", timeout: step.timeoutMs });
         break;
       case "wait":
         await Bun.sleep(step.ms);
@@ -695,13 +700,26 @@ export function openScreens(browser: Browser, script: Script, scaleFactor: numbe
       }
       const page = await context.newPage();
       await page.goto(screen.url, { waitUntil: "load" });
+      context.setDefaultTimeout(STEP_TIMEOUT_MS);
+      context.setDefaultNavigationTimeout(LOAD_TIMEOUT_MS);
       return { name, screen, context, page, phone };
     }),
   );
 }
 
-/** With `speak`, each shown caption is read aloud and its step waits until it has been said. */
-export async function record(script: Script, dir: string, speak?: Speak): Promise<Recording> {
+/** A step that failed while recording, with the first line of what went wrong, and what was wrong with its element (see `diagnose`). */
+export class StepError extends Error {
+  constructor(readonly step: number, cause: unknown, readonly diagnosis?: string) {
+    super((cause as Error).message.split("\n")[0]);
+  }
+}
+
+/**
+ * With `speak`, each shown caption is read aloud and its step waits until it has been said.
+ * `env` fills in the script's `${{ env.NAME }}` for the browser only.
+ */
+export async function record(written: Script, dir: string, speak?: Speak, env: Readonly<Record<string, string | undefined>> = {}): Promise<Recording> {
+  const script = withEnv(written, env);
   const framesDir = join(dir, "frames");
   await rm(framesDir, { recursive: true, force: true });
 
@@ -725,6 +743,9 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
   const scaleFactor = script.deviceScaleFactor ?? DEFAULT_SCALE_FACTOR;
   // Without the GPU, headless Chromium redraws effects like a blurred backdrop on the CPU, and at 3x it films about 5 frames a second.
   const browser = await chromium.launch({ executablePath: await ensureTool("chromium"), headless: true, args: [`--force-device-scale-factor=${scaleFactor}`, "--enable-gpu"] });
+  let running: number | undefined;
+  // The step being acted on and its page, for saying what was wrong with its element if it fails.
+  let acting: { index: number; page: Page; step: Step } | undefined;
   try {
     const pageStalls: { screen: string; end: number; ms: number }[] = [];
     const screens = await openScreens(browser, script, scaleFactor, (screen, end, ms) => pageStalls.push({ screen, end, ms }));
@@ -773,8 +794,11 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
     let pause: Pause | undefined;
     // The video starts with the first step that isn't paused.
     const leadInAt = script.steps.findIndex((_, i) => !pauses.some((p) => p.start <= i && i <= p.end));
+    // The last `wait-for` already run while a `goto` before it was loading off camera.
+    let loadedUntil = -1;
     const steps: StepLog[] = [];
     for (const [index, original] of script.steps.entries()) {
+      running = index;
       const step = fillStep(original, vars);
       // A caption with a saved value is only read aloud now; the clock stops meanwhile, so the wait isn't in the video.
       // A switch while paused was already timed by its reading time, so it stays silent.
@@ -784,12 +808,15 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
         clips.set(index, await speak(step.caption, around(index)));
         if (!known) clock.resume();
       }
+      // Nothing to show before an uncaptioned goto that comes first, so the video opens on the page it loads.
+      const opensOnLoad = index === leadInAt && step.action === "goto" && !step.caption;
       if (index === leadInAt) {
-        await Bun.sleep(LEAD_IN_MS);
+        if (!opensOnLoad) await Bun.sleep(LEAD_IN_MS);
         firstScreen = active;
       }
       const log: StepLog = { index, screen: active, start: now(), end: 0 };
       const director = directors.get(active)!;
+      acting = { index, page: director.page, step };
       if (step.action === "pause-recording") {
         pause = pauses.find((p) => p.start === index)!;
         const step = pause.switchStep;
@@ -859,7 +886,23 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
         } else if (step.action === "save") {
           vars[step.as] = await director.save(step);
         } else {
-          await director.run(step, log);
+          if (step.action === "goto") {
+            // The page load is cut out: the video goes from the old page straight to the loaded one, once the uncaptioned
+            // `wait-for` steps right after it have passed too.
+            clock.pause(opensOnLoad);
+            await director.run(step, log);
+            for (let i = index + 1; script.steps[i]?.action === "wait-for" && !script.steps[i]!.caption; i++) {
+              running = loadedUntil = i;
+              acting = { index: i, page: director.page, step: fillStep(script.steps[i]!, vars) };
+              await director.run(acting.step, log);
+            }
+            running = index;
+            await Bun.sleep(SETTLE_MS);
+            clock.resume();
+            if (opensOnLoad) await Bun.sleep(LEAD_IN_MS);
+          } else if (index > loadedUntil) {
+            await director.run(step, log);
+          }
           // The next caption waits until this one has been said.
           const saying = clip ? log.start + reading - now() : 0;
           if (step.action !== "wait" && step.action !== "wait-for") await Bun.sleep(Math.max(step.caption ? CAPTION_HOLD_MS : SETTLE_MS, saying));
@@ -873,6 +916,7 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
       log.end = now();
       steps.push(log);
     }
+    running = undefined;
     if (leadInAt === -1) firstScreen = active;
     await Bun.sleep(LEAD_OUT_MS);
     const duration = now();
@@ -895,8 +939,9 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
     // Said from when its caption shows.
     const voice: VoiceClip[] = [...clips].map(([step, clip]) => ({ step, file: clip.file, start: steps.find((l) => l.index === step)!.start }));
 
+    const typed = envNames(written.steps.filter((step, i) => step.action === "type" && !hidden.has(i)));
     const recording: Recording = {
-      key: recordingKey(script),
+      key: recordingKey(written),
       duration,
       firstScreen,
       screens: Object.fromEntries(
@@ -908,11 +953,15 @@ export async function record(script: Script, dir: string, speak?: Speak): Promis
       switches,
       steps,
       vars,
+      ...(typed.length && { env: Object.fromEntries(typed.map((name) => [name, (env[name] ?? "").replace(/\S/g, "x")])) }),
       ...(stalls.length && { stalls }),
       ...(voice.length && { voice }),
     };
     await Bun.write(join(dir, "recording.json"), JSON.stringify(recording, null, 2));
     return recording;
+  } catch (error) {
+    if (running === undefined) throw error;
+    throw new StepError(running, error, acting?.index === running ? await diagnose(acting.page, acting.step) : undefined);
   } finally {
     await browser.close();
   }

@@ -83,6 +83,8 @@ Every step except `pause-recording` and `resume-recording` can have a `caption`.
 - To show something without pointing at it, `scroll` with `target` brings it smoothly into view. Steps that point at an element already scroll to it. `y` (pixels) is for scrolling by an amount.
 - `zoom` (on click, hover, drag, type, select): `true` uses the script's `zoom` scale, a number zooms to that scale. Zoom on the steps that matter, not on every step. Close zooms are joined into one smooth pan. On a zoomed `type` step the camera follows the word being typed.
 - `keep-in-view`: a list of other elements to keep in frame with the target while zoomed, usually what the step changes (a new row, a toast). The camera zooms out below the scale if they don't fit.
+- `goto` cuts to the loaded page: the video goes from the old page straight to the new one, without the blank or loading screen in between. For anything that appears after the page loads (data, a spinner going away), put a `wait-for` right after the `goto`: the cut waits for it too, unless it has a caption. A `caption` on the `goto` shows before the cut. A first step that's a `goto` without a caption opens the video on the loaded page. There's no need to wrap a `goto` in `pause-recording` and `resume-recording`.
+- `wait-for` waits until an element is visible, 10 seconds like every step. For something slower (a report, an upload), give it `timeout-ms`, like `timeout-ms: 60000`. A page gets 30 seconds to load.
 - `zoom-in` and `zoom-out`: zoom in on an element (a form, a dialog, a menu) and stay zoomed for several steps, until `zoom-out`, a `goto` or a `switch`. The camera follows the steps inside it. `keep-in-view` works on it too: list the elements to show and the camera frames them all.
 - Choosing between them: `zoom` is for a moment, `zoom-in` is for a scene. When one step is the point and the camera can pull back after it, use `zoom` on that step: it zooms in as the pointer arrives and out on its own. When the viewer should stay close for a while (several steps in one area, a pause to read something, steps like `press` or `wait` that can't zoom), use `zoom-in` and `zoom-out` around them.
 - Start with a `wait` of about 1 s so viewers see the starting state, and end with one too.
@@ -124,6 +126,23 @@ steps:
 - `frame`: `browser-safari` (default), `browser-chrome`, `mobile-iphone` or `none`. A browser frame uses `viewport` (per screen, or the top-level one). A phone has its own screen size, so don't set `viewport` on it. Phones show taps instead of a cursor.
 - Screen names start with a letter and use letters, digits, `-` and `_`.
 
+## Values from outside the script
+
+A password, a sign-in token or the app's address doesn't belong in a script. Name the variable instead, GitHub Actions style, in a starting `url` or any step text except a caption:
+
+```yaml
+url: ${{ env.APP_URL }}/orders?ticket=${{ env.TICKET }}
+
+steps:
+  - action: type
+    target: "#password"
+    text: ${{ env.DEMO_PASSWORD }}
+```
+
+The value comes from the project config's `before` script (see [project.md](project.md)), then the environment, then `.showem/.env`, then the `.env` at the project root. showem stops before opening the browser if one isn't set, and says which. It replaces the values with `***` in what it prints, but a screenshot or the video shows whatever the page shows, and the recording kept for `render` holds the addresses the page went to, token included.
+
+The value isn't part of what `render` compares, so a token that's new on every run still re-renders from the last recording. A `url` that uses a variable must be a full address or start with the variable, not a file path. Never read, print or ask for a secret's value: name the variable and let the user set it.
+
 ## Values found during the recording
 
 Some values only exist once the script runs. `save` reads one and stores it under a name; any later step can use it as `${name}` in any text: URLs, typed text, targets, captions.
@@ -150,7 +169,7 @@ Names use letters, digits and `_`. `save` takes no time in the video.
 
 ## Steps that run but aren't recorded
 
-Put preparation nobody needs to watch (signing in, opening the right page, closing a banner) between `pause-recording` and `resume-recording`, like the pause button on a screen recorder:
+A `goto` already hides its own page load (see [Step fields](#step-fields)). Put preparation nobody needs to watch (signing in, closing a banner, setting up data) between `pause-recording` and `resume-recording`, like the pause button on a screen recorder:
 
 ```yaml
 - action: pause-recording
@@ -161,7 +180,7 @@ Put preparation nobody needs to watch (signing in, opening the right page, closi
 
 - action: type
   target: "#password"
-  text: demo-password
+  text: ${{ env.DEMO_PASSWORD }}
 
 - action: click
   target: "#submit"

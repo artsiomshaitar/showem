@@ -201,3 +201,9 @@ test("the config's JSON Schema file is up to date (bun src/cli.ts schema config 
   expect(schema).toEqual(JSON.parse(JSON.stringify(configJsonSchema())));
   expect(Object.keys(schema.properties)).toContain("voice");
 });
+
+test("a wait-for's timeout-ms has to be at least 1, since 0 would wait forever", () => {
+  const wait = (ms: number) => parseScript(`url: http://x\nsteps:\n  - action: wait-for\n    target: text=Saved\n    timeout-ms: ${ms}\n`, "demo.yaml").problems;
+  expect(wait(60000)).toEqual([]);
+  expect(wait(0)[0]).toStartWith('demo.yaml:5 step 1 (wait-for): "timeout-ms"');
+});
