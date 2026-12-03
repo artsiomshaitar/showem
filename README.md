@@ -24,6 +24,8 @@ Or install with:
 - Homebrew: `brew install artsiomshaitar/tap/showem`
 - a binary for [Apple silicon](https://github.com/artsiomshaitar/showem/releases/latest/download/showem-darwin-arm64.tar.gz) or [Intel](https://github.com/artsiomshaitar/showem/releases/latest/download/showem-darwin-x64.tar.gz). macOS blocks binaries downloaded in a browser, so after you unpack it, run `xattr -d com.apple.quarantine showem`
 
+Each release is built by GitHub Actions from the tagged source, with a build provenance attestation. To check that your binary came from that build: `gh attestation verify "$(command -v showem)" --repo artsiomshaitar/showem`.
+
 Homebrew sets up tab completion. Otherwise add `source <(showem completion zsh)` to `~/.zshrc`, or `source <(showem completion bash)` to `~/.bashrc`.
 
 ## Give it to your agent
