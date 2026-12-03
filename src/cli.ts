@@ -127,8 +127,8 @@ let env = loaded.env;
 const used = envOf(script);
 /** One line for each variable the script uses that has no value. */
 const unset = () => used.filter((name) => !env[name]).map((name) => `${name} isn't set, and the script uses \${{ env.${name} }}. Add it to .showem/.env or the environment, or have "before" write it to $SHOWEM_ENV.`);
-/** The text without the variables' values, which can be passwords or tokens. */
-const mask = (text: string) => used.reduce((masked, name) => (env[name] ? masked.replaceAll(env[name], "***") : masked), text);
+/** The text without the variables' values and the voice's key, which can be passwords or tokens. */
+const mask = (text: string) => [...used.map((name) => env[name]), apiKey].reduce<string>((masked, value) => (value ? masked.replaceAll(value, "***") : masked), text);
 if (command === "check") {
   // With a `before`, a variable may only get its value when that runs.
   const missing = loaded.before ? [] : unset();
@@ -145,12 +145,12 @@ const workDir = buildDir(outPath);
 
 if (loaded.before && command !== "render") {
   const { code, output, vars } = await runBefore(loaded.before, env);
+  env = { ...env, ...vars };
   if (code) {
-    console.error(`"before" in .showem/config.yaml failed with exit code ${code}, so showem stopped before opening the browser.${output ? ` It printed:\n${output}` : ""}`);
+    console.error(`"before" in .showem/config.yaml failed with exit code ${code}, so showem stopped before opening the browser.${output ? ` It printed:\n${mask(output)}` : ""}`);
     process.exit(1);
   }
   console.error(`Ran "before" from .showem/config.yaml`);
-  env = { ...env, ...vars };
 }
 const missing = command === "render" ? [] : unset();
 if (missing.length) {

@@ -116,6 +116,17 @@ test("a failing before stops the run with its output", async () => {
   }
 });
 
+test("a failing before's output doesn't show the values the script uses", async () => {
+  const dir = await projectWithBefore('echo "TOKEN=tok_12345" >> "$SHOWEM_ENV"\necho "sign-in failed for tok_12345"\nexit 1');
+  try {
+    const { code, err } = cli(["run", "-"], pageScript("${{ env.TOKEN }}"), dir);
+    expect(code).toBe(1);
+    expect(err).toEndWith("It printed:\nsign-in failed for ***");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 async function projectWithPage(before: string) {
   const dir = await projectWithBefore(before);
   await Bun.write(join(dir, "page.html"), "<p>Welcome back</p>");
