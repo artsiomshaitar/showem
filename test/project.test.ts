@@ -90,7 +90,7 @@ test("a config can't set what only a script can, and its problems name the file"
   const { problems } = parseConfig("url: http://x\noutput:\n  path: a.mp4\n  fps: fast\n", ".showem/config.yaml");
   expect(problems).toEqual([
     '.showem/config.yaml:1: unknown field "url". Use one of: $schema, viewport, device-scale-factor, zoom, zoom-hold-ms, style, output, voice, before',
-    '.showem/config.yaml:3: unknown field "path". Use one of: width, height, fps, bitrate',
+    '.showem/config.yaml:3: unknown field "path". Use one of: dir, width, height, fps, bitrate',
     '.showem/config.yaml:4: "fps" must be a number, not "fast"',
     "3 errors",
   ]);
@@ -117,6 +117,19 @@ test("loadScript gives before the project's folder, and nothing outside a projec
   await rm(join(dir, ".showem"), { recursive: true });
   const outside = await loadScript(join(dir, "demos/a.yaml"));
   expect("script" in outside && outside.before).toBeUndefined();
+});
+
+test("output.dir in the config is relative to it, and a script's output.path wins", async () => {
+  await Bun.write(join(dir, ".showem/config.yaml"), "output:\n  dir: ../demos/videos\n");
+  await Bun.write(join(dir, "demos/a.yaml"), "url: http://x\nsteps: []\n");
+  await Bun.write(join(dir, "demos/b.yaml"), "url: http://x\noutput:\n  path: b-final.mp4\nsteps: []\n");
+  const a = await loadScript(join(dir, "demos/a.yaml"));
+  expect("outPath" in a && a.outPath).toBe(join(dir, "demos/videos/a.mp4"));
+  const b = await loadScript(join(dir, "demos/b.yaml"));
+  expect("outPath" in b && b.outPath).toBe(join(dir, "demos/b-final.mp4"));
+  await Bun.write(join(dir, ".showem/config.yaml"), "output:\n  dir: \"\"\n");
+  const empty = await loadScript(join(dir, "demos/a.yaml"));
+  expect("outPath" in empty && empty.outPath).toBe(join(dir, ".showem/videos/a.mp4"));
 });
 
 test("outside a project, the video goes next to the script", async () => {

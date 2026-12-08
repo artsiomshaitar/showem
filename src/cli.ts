@@ -23,7 +23,7 @@ const USAGE = `Usage: showem <command> <script> [--out <video.mp4>]
 The recording is kept in the system's temp folder under the video's path, so render needs the same --out as run.
 
 In a project with .showem/ (see init), scripts use the settings in .showem/config.yaml,
-and videos go to .showem/videos/ by default. ~/.showem/config.yaml sets them for every project.
+and videos go to .showem/videos/ by default (output.dir changes it). ~/.showem/config.yaml sets them for every project.
 
 Commands:
   check    Check the script for mistakes without running anything

@@ -7,7 +7,7 @@ A project can keep showem's settings in a `.showem/` folder at its root. `showem
   config.yaml     settings every script in the project uses (committed)
   .gitignore      keeps videos/ and env files out of git, except .env.example
   .env            secrets, like the voice's API key (not committed)
-  videos/         where videos go when there's no --out (not committed)
+  videos/         where videos go when there's no --out or output.dir (not committed)
 ```
 
 Look for `.showem/config.yaml` before writing a script: showem finds it from the script's folder (or the current folder for a script from stdin) up.
@@ -16,7 +16,7 @@ Look for `.showem/config.yaml` before writing a script: showem finds it from the
 
 `showem docs config` lists every field the config takes, with what it does.
 
-`style`, `output` (except `path`), `viewport`, `device-scale-factor`, `zoom`, `zoom-hold-ms`, `voice` and `before`. `~/.showem/config.yaml` sets the same fields for every project, except `before`.
+`style`, `output` (`dir` instead of `path`), `viewport`, `device-scale-factor`, `zoom`, `zoom-hold-ms`, `voice` and `before`. `~/.showem/config.yaml` sets the same fields for every project, except `before`.
 
 A script's own fields win over the project's, which win over `~/.showem`'s, field by field: a script with `style.background` still gets the config's `style.padding`. Don't repeat the config's fields in the script. Set one only when the user asks for something different in this video. Paths in a config are relative to its folder.
 
@@ -85,5 +85,7 @@ voice:
 ## Videos and build files
 
 In a project with `.showem/`, leave out `--out` and the video goes to `.showem/videos/<script name>.mp4`. Pass `--out` to keep several versions of one script.
+
+`output.dir` in a config sends videos to another folder, relative to the config's folder (`dir: ../demos/videos` for `demos/videos/` at the project root). A script's `output.path` and `--out` still win. git only ignores `.showem/videos/`, so a folder elsewhere needs its own `.gitignore` entry if the videos shouldn't be committed. Changing `dir` changes where `render` looks for the recording, so `run` again after changing it.
 
 Frames and other build files go to the system's temp folder, one folder per video path. `showem clean` deletes them. `render` needs them, so after `clean` (or a restart) use `run`.

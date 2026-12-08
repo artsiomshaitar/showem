@@ -69,7 +69,7 @@ export interface Script {
   zoom?: number;
   /** How long the camera stays zoomed after a step ends. */
   zoomHoldMs?: number;
-  output?: Partial<Size> & { path?: string; fps?: number; bitrate?: number };
+  output?: Partial<Size> & { path?: string; fps?: number; bitrate?: number; /** From a config: the folder for videos without a path. */ dir?: string };
   style?: {
     background?: string;
     padding?: number;

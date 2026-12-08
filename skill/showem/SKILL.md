@@ -69,7 +69,7 @@ showem run - <<'EOF'
 EOF
 ```
 
-In a project with `.showem/`, run showem from the project's folder, with the script on stdin and no `--out`. The video goes to `.showem/videos/`, which git ignores, and the script gets the project's settings. Don't run it from another folder or from a script file saved outside the project: showem then doesn't find the config, and the video comes out without the project's background and voice. Only pass `--out` there when the user asks for another place.
+In a project with `.showem/`, run showem from the project's folder, with the script on stdin and no `--out`. The video goes to `.showem/videos/` (which git ignores), or to the config's `output.dir`, and the script gets the project's settings. Don't run it from another folder or from a script file saved outside the project: showem then doesn't find the config, and the video comes out without the project's background and voice. Only pass `--out` there when the user asks for another place.
 
 Without a `.showem/` folder, pass `--out`: the path the user asked for, or a folder outside their project, so the video doesn't end up in their repo.
 
