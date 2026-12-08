@@ -106,6 +106,10 @@
     "output": {
       "type": "object",
       "properties": {
+        "dir": {
+          "type": "string",
+          "description": "The folder videos go to, named after their scripts. A script's `output.path` and `--out` win over it. Default: `.showem/videos/` in a project, or next to the script outside one."
+        },
         "width": {
           "type": "number",
           "minimum": 1,
@@ -128,7 +132,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "The video file. Each script sets its own path."
+      "description": "The video file. Each script can set its own path."
     },
     "voice": {
       "type": "object",

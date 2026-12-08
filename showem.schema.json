@@ -99,7 +99,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "Where to write the video. `--out` on the command line overrides it. Default: the script's name with .mp4 (showem.mp4 for a script from stdin), in the project's `.showem/videos/`, or next to the script outside a project."
+          "description": "Where to write the video. `--out` on the command line overrides it. Default: the script's name with .mp4 (showem.mp4 for a script from stdin), in the config's `output.dir`, else the project's `.showem/videos/`, or next to the script outside a project."
         },
         "width": {
           "type": "number",

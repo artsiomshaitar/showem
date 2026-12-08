@@ -164,7 +164,7 @@ export const TOP = object({
   "zoom-hold-ms": num("How long the camera stays zoomed after a step ends. Default: 300.", { min: 0 }),
   output: object(
     {
-      path: text("Where to write the video. `--out` on the command line overrides it. Default: the script's name with .mp4 (showem.mp4 for a script from stdin), in the project's `.showem/videos/`, or next to the script outside a project."),
+      path: text("Where to write the video. `--out` on the command line overrides it. Default: the script's name with .mp4 (showem.mp4 for a script from stdin), in the config's `output.dir`, else the project's `.showem/videos/`, or next to the script outside a project."),
       width: num("Default: 2560.", { min: 1 }),
       height: num("Default: 1440.", { min: 1 }),
       fps: num("Default: 60.", { min: 1 }),
@@ -193,7 +193,14 @@ const { path: _path, ...outputFields } = (output as Extract<Schema, { kind: "obj
 /** A project's or the user's `config.yaml`: the script's fields that make sense for every script. */
 export const CONFIG = object({
   ...shared,
-  output: object(outputFields, [], "The video file. Each script sets its own path."),
+  output: object(
+    {
+      dir: text("The folder videos go to, named after their scripts. A script's `output.path` and `--out` win over it. Default: `.showem/videos/` in a project, or next to the script outside one."),
+      ...outputFields,
+    },
+    [],
+    "The video file. Each script can set its own path.",
+  ),
   voice: object(
     {
       provider: oneOf(["elevenlabs", "openai", "openrouter"], "A service showem knows: elevenlabs, openai or openrouter. For any other server with OpenAI's speech API (Kokoro, Qwen3-TTS, Chatterbox, LiteLLM), leave it out and set `base-url`."),
@@ -396,7 +403,7 @@ export async function loadScript(arg: string, needKey = false) {
   const combined = combine(configs, script);
   const command = configs[1]!.before;
   const before = project && command !== undefined ? { command, cwd: dirname(project) } : undefined;
-  return { problems, stepAt, apiKey: combined.apiKey, before, env: { ...(await envFiles(project)), ...withValue(process.env) }, ...resolveScript(combined.script, path, project && join(project, "videos")) };
+  return { problems, stepAt, apiKey: combined.apiKey, before, env: { ...(await envFiles(project)), ...withValue(process.env) }, ...resolveScript(combined.script, path, combined.script.output?.dir || (project && join(project, "videos"))) };
 }
 
 /**
@@ -411,8 +418,10 @@ export function combine(configs: readonly { config: Config; apiKey?: string }[],
 async function loadConfig(path: string | undefined, env: ((name: string) => string | undefined) | undefined, global: boolean): Promise<{ config: Config; apiKey?: string; before?: string; problems: string[] }> {
   if (!path || !existsSync(path)) return { config: {}, problems: [] };
   const loaded = parseConfig(await Bun.file(path).text(), relative(process.cwd(), path), env, global);
-  const background = loaded.config.style?.background;
-  if (background && !isAbsolute(background)) loaded.config.style!.background = resolve(dirname(path), background);
+  const fromConfig = (p: string) => (isAbsolute(p) ? p : resolve(dirname(path), p));
+  const { style, output } = loaded.config;
+  if (style?.background) style.background = fromConfig(style.background);
+  if (output?.dir) output.dir = fromConfig(output.dir);
   return loaded;
 }
 
